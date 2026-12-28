@@ -82,7 +82,7 @@ plugins:
     order: 50
     layout:
       position: right
-      priority: 30
+      priority: 5
   - source: "@quartz-community/crawl-links"
     enabled: true
     options:
@@ -232,8 +232,7 @@ plugins:
     enabled: true
     options:
       links:
-        GitHub: https://github.com/jackyzha0/quartz
-        Discord Community: https://discord.gg/cRFFHYye7t
+        GitHub: https://github.com/dragoa/MachineLearningDocs
     layout:
       position: footer
       priority: 50

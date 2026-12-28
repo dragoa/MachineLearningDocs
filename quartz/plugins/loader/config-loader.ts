@@ -497,6 +497,7 @@ export async function loadQuartzConfig(
     builtinPlugins.ComponentResources(),
     builtinPlugins.Assets(),
     builtinPlugins.Static(),
+    builtinPlugins.Redirects(),
   ]
   const builtinPageTypes = [builtinPlugins.PageTypes.NotFoundPageType()]
 
@@ -632,6 +633,9 @@ function detectCategoryFromModule(module: unknown): ProcessingCategory | null {
   return null
 }
 
+/** Components of this repo, added in quartz.ts, to place in the pages like the plugins. */
+export const ownEntries: PluginJsonEntry[] = []
+
 export async function loadQuartzLayout(layoutOverrides?: {
   defaults?: Partial<FullPageLayout>
   byPageType?: Record<string, Partial<FullPageLayout>>
@@ -647,7 +651,7 @@ export async function loadQuartzLayout(layoutOverrides?: {
     return oldLayout.layout
   }
 
-  const enabledWithLayout = json.plugins.filter((e) => e.enabled)
+  const enabledWithLayout = [...json.plugins, ...ownEntries].filter((e) => e.enabled)
   const layoutConfig = json.layout ?? {}
 
   // Build default layout for all page types

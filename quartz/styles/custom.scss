@@ -39,3 +39,193 @@ figure[data-rehype-pretty-code-figure] {
     padding: 0.75rem 1rem;
   }
 }
+
+// Reading: more air between sections, tables and headings
+.page .center article {
+  h2 {
+    margin-top: 3rem;
+    padding-bottom: 0.4rem;
+    border-bottom: 1px solid var(--lightgray);
+  }
+
+  h3 {
+    margin-top: 2rem;
+  }
+
+  h2 + h3 {
+    margin-top: 1.25rem;
+  }
+
+  h2,
+  h3,
+  h4 {
+    scroll-margin-top: 1.5rem;
+  }
+
+  .table-container {
+    margin-block: 1.25rem;
+  }
+
+  // Callouts with only a title, used for sources: small and quiet
+  .callout:not(:has(> .callout-content)) {
+    padding-block: 0.5rem;
+
+    .callout-title {
+      padding: 0;
+      font-size: 0.9rem;
+    }
+
+    .callout-title-inner,
+    .callout-title-inner p {
+      margin: 0;
+      color: var(--darkgray);
+      font-weight: 400;
+      line-height: 1.5rem;
+    }
+  }
+}
+
+// Table of contents: fits the screen, indented, one highlighted section
+.page > #quartz-body .sidebar.right {
+  @media all and ($desktop) {
+    padding-top: 3rem;
+  }
+
+  .toc {
+    flex: 0 1 auto;
+    min-height: 8rem;
+
+    &:has(> .toc-header.collapsed) {
+      flex: none;
+      min-height: 0;
+    }
+  }
+
+  .toc-header {
+    flex-shrink: 0;
+  }
+
+  .toc-header h3,
+  .graph h3,
+  .backlinks h3 {
+    margin: 0;
+  }
+
+  .backlinks {
+    min-height: 5rem;
+    padding-inline: 0;
+  }
+
+  // the arrow in the title closes and opens the list
+  .toc-content.collapsed {
+    display: none;
+  }
+
+  .toc-content.overflow {
+    min-height: 0;
+    max-height: none;
+
+    > li {
+      line-height: 1.4;
+      margin: 0;
+      padding-block: 0.25rem;
+    }
+
+    > li > a {
+      display: block;
+      padding-left: 0.6rem;
+      border-left: 2px solid transparent;
+      font-size: 1rem;
+      font-weight: 400;
+      color: var(--darkgray);
+      opacity: 0.85;
+    }
+
+    > li.depth-0 > a {
+      font-weight: 600;
+    }
+
+    > li.depth-1 > a {
+      margin-left: 0.9rem;
+    }
+
+    > li.depth-2 > a {
+      margin-left: 1.8rem;
+    }
+
+    > li > a.current {
+      border-left-color: var(--secondary);
+      color: var(--secondary);
+      opacity: 1;
+    }
+  }
+
+  .graph {
+    flex-shrink: 0;
+  }
+}
+
+// Formulas: the theme asks for a font of the Obsidian app, missing on the web
+.katex,
+.katex > .katex-html {
+  font-family: KaTeX_Main, "Times New Roman", serif !important;
+}
+
+// Links to other notes: plain colored text, yellow is only for highlights
+.page article a.internal {
+  padding: 0;
+  background-color: transparent;
+
+  &:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+}
+
+// Previous / next note, at the end of each note
+.prev-next {
+  display: flex;
+  gap: 1rem;
+  margin-top: 3rem;
+
+  a {
+    flex: 0 1 50%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 0.75rem 1rem;
+    border: 1px solid color-mix(in srgb, var(--darkgray) 30%, transparent);
+    border-radius: 8px;
+    line-height: 1.4;
+    text-decoration: none;
+
+    &:hover {
+      border-color: var(--secondary);
+    }
+  }
+
+  span {
+    display: block;
+    margin-bottom: 0.15rem;
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: var(--darkgray);
+  }
+
+  .next {
+    margin-left: auto;
+    text-align: right;
+  }
+}
+
+// Folder pages follow the reading order, not the dates: titles only, aligned to the left
+.section-li > .section {
+  grid-template-columns: 1fr auto;
+
+  > .meta {
+    display: none;
+  }
+
+  > .desc > h3 > a {
+    padding-left: 0;
+  }
+}

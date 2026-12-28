@@ -1,7 +1,9 @@
 import { PageFrame, PageFrameProps } from "./types"
 import HeaderConstructor from "../Header"
+import PrevNextConstructor from "../PrevNext"
 
 const Header = HeaderConstructor()
+const PrevNext = PrevNextConstructor()
 
 /**
  * The default page frame — three-column layout with left sidebar, center
@@ -42,6 +44,7 @@ export const DefaultFrame: PageFrame = {
             </div>
           </div>
           <Content {...componentData} />
+          <PrevNext {...componentData} />
           <hr />
           <div class="page-footer">
             {afterBody.map((BodyComponent) => (

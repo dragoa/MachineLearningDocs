@@ -1,3 +1,0 @@
-[[Adam]]
-[[SGD]]
-[[Hyperparameter Optimization]]
