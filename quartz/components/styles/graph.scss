@@ -172,6 +172,33 @@
     stroke-width: 2px;
   }
 
+  // a section of a note: smaller and empty inside
+  &.section {
+    .graph-dot {
+      fill: var(--graph-surface);
+      stroke: var(--node);
+    }
+
+    text {
+      font-style: italic;
+    }
+  }
+
+  // the topic being read
+  &.reading {
+    .graph-dot {
+      r: 6px;
+      fill: var(--node);
+      stroke: var(--secondary);
+      stroke-width: 3px;
+    }
+
+    text {
+      fill: var(--dark);
+      font-weight: 700;
+    }
+  }
+
   &.current {
     text {
       fill: var(--dark);

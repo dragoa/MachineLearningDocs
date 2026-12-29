@@ -171,6 +171,11 @@ figure[data-rehype-pretty-code-figure] {
   font-family: KaTeX_Main, "Times New Roman", serif !important;
 }
 
+// Formulas in tables stay on one line, the column gets wider instead
+.page article :is(td, th) .katex {
+  white-space: nowrap;
+}
+
 // Links to other notes: plain colored text, yellow is only for highlights
 .page article a.internal {
   padding: 0;

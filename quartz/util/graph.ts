@@ -1,11 +1,15 @@
 /** Data and positions of the graph view. Drawing is in `graph.inline.ts`. */
 
+import type { GraphSection } from "./graphSections"
+
 export interface GraphNode {
   id: string
   title: string
   /** folder used for the colour, "" for the home page */
   group: string
   degree: number
+  /** a section of a note, not a note */
+  section?: boolean
 }
 
 export interface Graph {
@@ -24,8 +28,8 @@ export function groupOf(id: string): string {
   return folders.slice(0, folders[0]?.startsWith("_") ? 1 : 2).join("/")
 }
 
-/** Every note and the links between them, in the order of the home page. */
-export function buildGraph(index: ContentIndex): Graph {
+/** Every note, the sections they link to and the links, in the order of the home page. */
+export function buildGraph(index: ContentIndex, sections: GraphSection[] = []): Graph {
   const resolve = (link: string) => {
     if (link === "/" || link === "") return HOME
     return link.endsWith("/") ? link + "index" : link
@@ -47,7 +51,7 @@ export function buildGraph(index: ContentIndex): Graph {
 
   const order = (index[HOME]?.links ?? []).map(resolve)
   const position = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
-  const nodes = Object.keys(index)
+  const nodes: GraphNode[] = Object.keys(index)
     // the automatic list of a folder says nothing here, unless a note links to it
     .filter((id) => !id.startsWith("tags/") && (degree.has(id) || !isFolderPage(id)))
     .sort((a, b) => position(a) - position(b))
@@ -57,20 +61,66 @@ export function buildGraph(index: ContentIndex): Graph {
       group: groupOf(id),
       degree: degree.get(id) ?? 0,
     }))
+
+  for (const { id, title, from } of sections) {
+    const linked = [id.split("#")[0], ...from].filter((note) => index[note])
+    links.push(...linked.map((note): [string, string] => [note, id]))
+    nodes.push({ id, title, group: groupOf(id), degree: linked.length, section: true })
+  }
   return { nodes, links }
 }
 
-/** A note and the ones linked to it. The home page links everything, so it is left out. */
+/** More dots than this do not fit in the small graph. */
+const CROWDED = 12
+
+/**
+ * A note and the ones linked to it. The home page links everything, so it is left out.
+ * With too many, only the topics explained in the note stay.
+ */
 export function neighbourhood({ nodes, links }: Graph, id: string): Graph {
   const near = new Set([id])
   for (const [a, b] of links) {
     if (a === id && b !== HOME) near.add(b)
     if (b === id && a !== HOME) near.add(a)
   }
+  if (near.size > CROWDED) {
+    for (const { id: other, section } of nodes) {
+      if (section && !other.startsWith(`${id}#`)) near.delete(other)
+    }
+  }
   return {
     nodes: nodes.filter((n) => near.has(n.id)),
     links: links.filter(([a, b]) => near.has(a) && near.has(b)),
   }
+}
+
+export interface Heading {
+  id: string
+  /** 2 for h2, 3 for h3... */
+  level: number
+  text: string
+}
+
+/**
+ * The topics being read, given the titles from the start of the note to the last one
+ * passed. A topic counts in its own section, or under a title with its name. The
+ * closest title wins: inside SFT, the part about LoRA is only LoRA.
+ */
+export function topicsAt(note: string, passed: Heading[], { nodes }: Graph): Set<string> {
+  let level = Infinity
+  for (const heading of [...passed].reverse()) {
+    if (heading.level >= level) continue
+    level = heading.level
+    const words = ` ${heading.text.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `
+    const found = nodes.filter(
+      ({ id, title, section }) =>
+        section &&
+        (id === `${note}#${heading.id}` ||
+          words.includes(` ${title.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `)),
+    )
+    if (found.length > 0) return new Set(found.map((n) => n.id))
+  }
+  return new Set()
 }
 
 /** Splits a title in short lines, with "…" when it does not fit. */

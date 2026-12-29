@@ -309,31 +309,62 @@ With SFT we only tell the model what to do. If it answers *"I'd suggest you do n
 - **Comparing is easier than writing** → choosing the better of two poems takes seconds, writing a good one doesn't
 - **Comparing is easier than scoring** → *"is this answer worth 6 or 7?"* is hard, *"which one is better?"* is not
 
+There are three ways to judge the answers. In the figure, each "Obs" (observation) is a prompt with one answer:
+
+![[preference_data_types.png|600]]
+
+- **Pointwise** → give each answer a score. Hard for people, because it needs an absolute judgment
+- **Pairwise** → say which of two answers is better. ==This is the most used, because it is the simplest==
+- **Listwise** → rank a list of answers, from the best to the worst
+
 **How do we collect the pairs?** We give the same prompt to the SFT model twice, with a [[Lecture 2 - Large Language Models#Temperature|temperature]] above 0 to get different answers. Then a person, or another LLM, picks the better one.
 
 There are two main ways to use them: **RLHF** and **DPO**.
 
-> [!info] [Video 46:20](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=2780s)
+> [!info] [Video 46:20](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=2780s) · [Pointwise, pairwise, listwise 50:20](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=3020s)
 
 ### RLHF, step 1: the reward model
 
+==**Goal**: know which answers are good and which are bad, with a **reward model**.==
+
 **RLHF** means *Reinforcement Learning from Human Feedback*. People cannot judge every answer during training, so first we build a model that imitates their judgment.
 
-==The **reward model** reads a prompt and an answer, and returns a score: high if people would like it.==
+> [!note] Intuition first
+> RLHF is quite technical, so here we focus on the idea. The mathematical part of reinforcement learning is in [[Lecture 4 - Reinforcement Learning]].
 
-How do we learn a score if we only have comparisons? We say that the probability that answer $i$ beats answer $j$ depends on the **difference** between their scores. This is the **Bradley-Terry** formula:
+==The **reward model** reads a prompt and an answer, and returns a score (reward): high if people would like it.==
+
+How do we learn a score if we only have comparisons? We say that the probability that answer $i$ beats answer $j$ depends on the **difference** between their scores. ==This is the **Bradley-Terry** formula:==
 
 $$
-P(y_i > y_j) = \sigma(r_i - r_j) \qquad \mathcal{L} = -\log \sigma(r_{\text{better}} - r_{\text{worse}})
+P(y_i > y_j) = \frac{e^{r_i}}{e^{r_i} + e^{r_j}} = \sigma(r_i - r_j) \qquad \text{with} \quad \sigma(x) = \frac{1}{1 + e^{-x}}
 $$
 
-The sigmoid $\sigma$ turns the difference into a probability. Some examples:
+Here $r_i$ and $r_j$ are the scores (**rewards**) of the two answers.
 
-| Score of the better | Score of the worse | $P$(better wins) | Loss | |
-| ------------------- | ------------------ | ---------------- | ---- | --- |
-| 2 | 0 | 0.88 | 0.13 | Right, almost no change |
-| 1 | 1 | 0.50 | 0.69 | Undecided |
-| 0 | 2 | 0.12 | 2.13 | Wrong, big correction |
+**Training:** For each prompt $x$ we have a winning answer $\hat{y}_w$ and a losing one $\hat{y}_l$. The same reward model scores both, and the loss compares the two scores:
+
+![[reward_model_training.png|420]]
+
+**Where does the loss come from?** From the same idea as the [[#The loss|cross-entropy]]: we want the parameters $\theta$ that maximize the probability of what we saw in the data. Here, we saw that the winning answer is preferred over the losing one, so we **maximize**:
+
+$$
+P(\hat{y}_w > \hat{y}_l) = \sigma\big(r_\theta(x, \hat{y}_w) - r_\theta(x, \hat{y}_l)\big)
+$$
+
+As before, we take the **log**, because small numbers are hard for a computer and the best $\theta$ stays the same. Then we put a minus in front, to **minimize**:
+
+$$
+\mathcal{L}(\theta) = -\mathbb{E}\Big[\log \sigma\big(r_\theta(x, \hat{y}_w) - r_\theta(x, \hat{y}_l)\big)\Big]
+$$
+
+Some examples for one pair:
+
+| Score of the better | Score of the worse | $P$(better wins) | Loss |                         |
+| ------------------- | ------------------ | ---------------- | ---- | ----------------------- |
+| 2                   | 0                  | 0.88             | 0.13 | Right, almost no change |
+| 1                   | 1                  | 0.50             | 0.69 | Undecided               |
+| 0                   | 2                  | 0.12             | 2.13 | Wrong, big correction   |
 
 So training pushes the score of the better answer up and the other one down. In PyTorch:
 
@@ -341,11 +372,18 @@ So training pushes the score of the better answer up and the other one down. In 
 loss = -F.logsigmoid(r_better - r_worse).mean()
 ```
 
-The reward model is usually an LLM where the last layer returns one number instead of the next token. It needs in the order of 10,000 comparisons.
+**What is the architecture of the reward model?** There are two common choices:
 
-> [!info] [InstructGPT](https://arxiv.org/abs/2203.02155), Ouyang et al., 2022 · [RewardBench](https://arxiv.org/abs/2403.13787), Lambert et al., 2024 · [Video 54:10](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=3250s)
+- **An LLM with a different last layer** → we take the vector of the last token and turn it into one number, instead of predicting the next token. The advantage is that we reuse a model that we already have
+- **An encoder-only model**, like BERT → we do the same with the vector of the `[CLS]` token
+
+**How much data?** In the order of 10,000 comparisons, labeled by people. This is the "HF" (human feedback) in RLHF.
+
+> [!info] [InstructGPT](https://arxiv.org/abs/2203.02155), Ouyang et al., 2022 · [RewardBench](https://arxiv.org/abs/2403.13787), Lambert et al., 2024 · [Video 54:10](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=3250s) · [Loss 57:20](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=3440s) · [Architecture 60:00](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=3600s)
 
 ### RLHF, step 2: reinforcement learning
+
+==**Goal**: change the weights of the LLM to promote good answers and penalize bad ones, with **reinforcement learning** and the reward model.==
 
 Now the reward model is frozen, and it becomes the judge of the LLM:
 
@@ -360,24 +398,57 @@ The loss has two parts that pull in opposite directions:
 - **Get a high reward**
 - **Don't move too far from the starting model** (the SFT one)
 
-Why the second one? Because the judge is not perfect. ==If we only maximize the score, the model finds tricks to please the judge without giving better answers: this is **reward hacking**.== For example, if the reward model slightly prefers long answers, the LLM learns to write endless ones. It is like a student who studies only to pass the test.
+Why the second one? Because the judge is not perfect. ==If we only maximize the score, the model finds tricks to please the judge without giving better answers: this is **reward hacking.**== For example, if the reward model slightly prefers long answers, the LLM learns to write endless ones. It is like a student who studies only to pass the test.
+
+**Agent and policy.** These words come from reinforcement learning. An **agent** looks at the situation (**state**), chooses an **action**, and receives a **reward**. The **policy** $\pi_\theta$ is how it chooses: the probability of each action in that state.
+
+![[rl_agent_policy.png|520]]
+
+Here the agent is the LLM, the state is the text so far, and the action is the next token. ==So the policy is the probability that the LLM gives to the next token, and this is why the LLM itself is called the policy.==
 
 > [!note] What about the maths?
-> How a score can update the weights is the topic of [[Lecture 4 - Reinforcement Learning]]. In the vocabulary of reinforcement learning, the LLM is called the **policy**, written $\pi_\theta$.
+> How a reward can update the weights is the topic of [[Lecture 4 - Reinforcement Learning]].
 
-> [!info] [InstructGPT](https://arxiv.org/abs/2203.02155), Ouyang et al., 2022 · [Video 61:30](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=3690s)
+> [!info] [InstructGPT](https://arxiv.org/abs/2203.02155), Ouyang et al., 2022 · [Video 61:30](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=3690s) · [Agent and policy, Lecture 4](https://www.youtube.com/watch?v=3Vaj0Oka_t4&t=314s)
 
 ### DPO: skipping the reward model
 
 RLHF is complex: several models to manage, and a delicate training. ==**DPO** (*Direct Preference Optimization*) learns directly from the pairs, with a normal supervised loss.==
 
-It uses the same loss as the reward model. The trick is that the "score" of an answer comes from the LLM itself: how much more likely it has become, compared with the starting model $\pi_{\text{ref}}$.
+It uses the same loss as the reward model, with the winning answer $y_w$ and the losing one $y_l$:
 
 $$
-\mathcal{L}_{DPO} = -\log \sigma(r_{\text{better}} - r_{\text{worse}}) \qquad r(x, y) = \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)}
+\begin{aligned}
+\mathcal{L}_{DPO}(\pi_\theta; \pi_{\text{ref}}) = -\mathbb{E}_{(x, y_w, y_l) \sim \mathcal{D}} \Bigg[ \log \sigma \Bigg( & \underbrace{\beta \log \frac{\pi_\theta(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)}}_{r_\theta(x, y_w)} \\[0.5em]
+- \; & \underbrace{\beta \log \frac{\pi_\theta(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)}}_{r_\theta(x, y_l)} \Bigg) \Bigg]
+\end{aligned}
 $$
 
-To lower the loss, the model can only do two things: ==make the better answer more likely than before, and the worse one less likely.==
+It looks scary, but it is the Bradley-Terry formula with a special reward, which comes from the LLM itself:
+
+$$
+r_\theta(x, y) = \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)}
+$$
+
+| Symbol | Meaning |
+| ------ | ------- |
+| $\pi_\theta(y \mid x)$ | The probability of the answer $y$ for the LLM that we are training |
+| $\pi_{\text{ref}}(y \mid x)$ | The same probability for the starting model (the SFT one), which is frozen |
+| $\beta$ | A number that we choose: the higher it is, the closer we stay to the starting model |
+| $\mathcal{D}$ | The set of pairs, each one with its prompt $x$ |
+
+So the reward says how much more likely an answer has become, compared with the starting model.
+
+**What does the loss push the model to do?** The loss is low when the difference $r_\theta(x, y_w) - r_\theta(x, y_l)$ is **as big as possible**. There are two ways to make it bigger:
+
+- **Raise $r_\theta(x, y_w)$** → make the winning answer more likely than it was for the starting model
+- **Lower $r_\theta(x, y_l)$** → make the losing answer less likely than it was for the starting model
+
+**Advantages:**
+
+- **No separate reward model** to train
+- **It works directly on the preference data**, the pairs that we already have
+- **It is similar to Bradley-Terry**, only with a special kind of reward
 
 | | RLHF | DPO |
 | --- | --- | --- |
@@ -386,7 +457,7 @@ To lower the loss, the model can only do two things: ==make the better answer mo
 | Learns from | Answers written by the model during training | A fixed set of pairs |
 | Results | No clear winner, it depends on the task | Same |
 
-> [!info] [DPO](https://arxiv.org/abs/2305.18290), Rafailov et al., 2023 · [Is DPO Superior to PPO?](https://arxiv.org/abs/2404.10719), Xu et al., 2024 · [Video 65:50](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=3950s)
+> [!info] [DPO](https://arxiv.org/abs/2305.18290), Rafailov et al., 2023 · [Is DPO Superior to PPO?](https://arxiv.org/abs/2404.10719), Xu et al., 2024 · [Video 65:50](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=3950s) · [What the loss does 67:35](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=4055s)
 
 ## 6. Reasoning
 
@@ -429,6 +500,8 @@ This reward is cheap, objective, and much harder to trick. A second small reward
 
 ### GRPO
 
+==**Goal**: maximize the advantages, without deviating too much from the starting model.==
+
 **GRPO** (*Group Relative Policy Optimization*) is a popular algorithm for this training. The idea is to let the model try several times, and compare the attempts **with each other**:
 
 ![[grpo_overview.png|620]]
@@ -442,7 +515,14 @@ For the question about the bear born in 2020, with four attempts:
 | 3 | 6 | 1 | 0.5 | **+0.5** → do it more |
 | 4 | 5 | 0 | 0.5 | **−0.5** → do it less |
 
-==The **advantage** says how much better an attempt is than the others.== If all are correct, all the advantages are zero: the question is too easy and there is nothing to learn. As in RLHF, a second term keeps the model close to the starting one.
+==The **advantage** says how much better an attempt is than the others.== If all are correct, all the advantages are zero: the question is too easy and there is nothing to learn.
+
+So the objective has two parts, with the same mindset as [[#RLHF, step 2: reinforcement learning|RLHF]]:
+
+- **Maximize the advantages** → if an answer is better than the group, do more of that. If it is worse, do less
+- **Don't deviate too much from the starting model** → a penalty keeps the new model close to it
+
+**What changes from RLHF?** The rewards are verifiable, so we don't need a reward model: we just compare the answer with the known solution. The maths is in [[Lecture 4 - Reinforcement Learning#5. GRPO|Lecture 4]].
 
 > [!info] [DeepSeekMath](https://arxiv.org/abs/2402.03300), Shao et al., 2024 · [Video 81:00](https://www.youtube.com/watch?v=S3bCDcJhz4s&t=4860s)
 
@@ -460,15 +540,18 @@ It even learned to stop and correct itself (*"Wait, wait. Wait. That's an aha mo
 
 ## 7. On-Policy Distillation
 
-The methods seen so far have opposite strengths:
+The methods seen so far have opposite problems:
+
+- **RLHF and GRPO: the reward is too coarse** → we get one reward for the **whole answer**. It says if the answer is right or wrong, but not which token was good or bad. This is a **sparse** signal
+- **SFT: the text is not written by the model** → we get a signal on **every token** (a **dense** signal), but on answers written by others. They can be different from what the model really generates. This is called **off-policy**
 
 | | Off-policy (SFT) | On-policy (RLHF, GRPO) |
 | --- | --- | --- |
 | The model learns from | Text written by others | Its own answers |
 | It sees its own mistakes | No ✗ | Yes ✓ |
-| Feedback | On every token ✓ | One score for the whole answer ✗ |
+| Signal | Dense: on every token ✓ | Sparse: one reward for the whole answer ✗ |
 
-Imagine learning to play the piano. SFT is listening to a professional. RL is playing the whole piece and only hearing *"wrong"* at the end. The best is a **teacher who sits next to you while you play**, and corrects each note.
+The solution combines the best of both: the model writes its own answer, and it gets a signal on every token.
 
 ==**On-policy distillation (OPD)**: the model (**student**) writes the answer, and a stronger model (**teacher**) judges every token.==
 

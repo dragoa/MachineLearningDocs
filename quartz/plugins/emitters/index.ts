@@ -1,4 +1,5 @@
 export { Assets } from "./assets"
 export { Static } from "./static"
 export { Redirects } from "./redirects"
+export { GraphSections } from "./graphSections"
 export { ComponentResources } from "./componentResources"

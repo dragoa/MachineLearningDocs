@@ -1,7 +1,9 @@
-import { getFullSlug, FullSlug, resolveRelative } from "../../util/path"
-import { Body, buildGraph, Graph, neighbourhood, place, wrap } from "../../util/graph"
+import { getFullSlug, FullSlug, joinSegments, pathToRoot, resolveRelative } from "../../util/path"
+import type { GraphSection } from "../../util/graphSections"
+import { Body, buildGraph, Graph, neighbourhood, place, topicsAt, wrap } from "../../util/graph"
 
 const COLOURS = 4 // --graph-1 ... --graph-4 in graph.scss, the other folders are grey
+const READING_LINE = 120 // px from the top of the window, as in toc.inline.ts
 const SVG = "http://www.w3.org/2000/svg"
 
 function svg<K extends keyof SVGElementTagNameMap>(
@@ -29,6 +31,8 @@ function coloursOf({ nodes }: Graph): Map<string, string> {
 interface View {
   /** Fades everything but these notes; `null` shows them all again. */
   highlight(ids: Set<string> | null): void
+  /** Marks the topics being read. */
+  read(ids: Set<string>): void
   destroy(): void
 }
 
@@ -48,7 +52,13 @@ function draw(
 
   const notes = graph.nodes.map((node) => {
     const lines = wrap(node.title, large ? 24 : 16, 2)
-    const radius = large ? 5 + Math.sqrt(node.degree) * 1.4 : node.id === current ? 7 : 5
+    const radius = node.section
+      ? 4
+      : large
+        ? 5 + Math.sqrt(node.degree) * 1.4
+        : node.id === current
+          ? 7
+          : 5
     const half = (Math.max(...lines.map((l) => l.length)) * font * 0.49) / 2 + 4
     return { ...node, lines, radius, half, above: radius + 3, below: radius + lines.length * line }
   })
@@ -82,10 +92,10 @@ function draw(
       "a",
       {
         href: url.href,
-        class: n.id === current ? "graph-node current" : "graph-node",
+        class: `graph-node${n.id === current ? " current" : ""}${n.section ? " section" : ""}`,
         style: `--node: ${colours.get(n.group)}`,
       },
-      svg("title", {}, n.title),
+      svg("title", {}, n.section ? `${n.title} (section of a note)` : n.title),
       svg("circle", { class: "graph-target", r: Math.max(n.radius + 4, 12) }),
       svg("circle", { class: "graph-dot", r: n.radius }),
       name,
@@ -101,6 +111,7 @@ function draw(
 
   let view = { x: 0, y: 0, zoom: 1 }
   let active: Set<string> | null = null
+  let reading = new Set<string>()
   let hovered = -1
 
   const paint = () => {
@@ -123,7 +134,8 @@ function draw(
     const priority = notes
       .map((n, i) => ({
         i,
-        first: i === hovered ? 3 : n.id === current ? 2 : active?.has(n.id) ? 1 : 0,
+        first:
+          i === hovered ? 3 : n.id === current || reading.has(n.id) ? 2 : active?.has(n.id) ? 1 : 0,
       }))
       .sort((a, b) => b.first - a.first || notes[b.i].degree - notes[a.i].degree)
     for (const { i } of priority) {
@@ -131,6 +143,7 @@ function draw(
       const element = nodeElements[i]
       element.setAttribute("transform", `translate(${x(i)} ${y(i)})`)
       element.classList.toggle("off", active !== null && !active.has(n.id))
+      element.classList.toggle("reading", reading.has(n.id))
 
       const tall = n.lines.length * line
       // keep the name inside the box
@@ -164,6 +177,10 @@ function draw(
     active = ids
     paint()
   }
+  const read = (ids: Set<string>) => {
+    reading = ids
+    paint()
+  }
   const hover = (i: number) => {
     hovered = i
     if (i < 0) return highlight(null)
@@ -185,7 +202,9 @@ function draw(
     element.addEventListener("click", (event) => {
       if (event.ctrlKey || event.metaKey || event.shiftKey) return
       event.preventDefault()
-      if (!moved) window.spaNavigate(new URL(element.href.baseVal))
+      if (moved) return
+      box.closest("dialog")?.close()
+      window.spaNavigate(new URL(element.href.baseVal))
     })
   })
 
@@ -240,27 +259,73 @@ function draw(
   }
 
   paint()
-  return { highlight, destroy: () => box.replaceChildren() }
+  return { highlight, read, destroy: () => box.replaceChildren() }
+}
+
+async function fetchSections(current: FullSlug): Promise<GraphSection[]> {
+  const url = joinSegments(pathToRoot(current), "static/graphSections.json")
+  const response = await fetch(url).catch(() => undefined)
+  return response?.ok ? response.json() : []
 }
 
 /** Draws now and again when the size of the box changes. */
 function drawAndResize(box: HTMLElement, make: () => View) {
   let view: View | undefined
   let size = ""
+  let reading = new Set<string>()
   const observer = new ResizeObserver(() => {
     const next = `${box.clientWidth}x${box.clientHeight}`
     if (next === size || !box.clientWidth || !box.clientHeight) return
     size = next
     view?.destroy()
     view = make()
+    view.read(reading)
   })
   observer.observe(box)
   return {
     highlight: (ids: Set<string> | null) => view?.highlight(ids),
+    read: (ids: Set<string>) => {
+      reading = ids
+      view?.read(ids)
+    },
     destroy: () => {
       observer.disconnect()
       view?.destroy()
     },
+  }
+}
+
+/** Calls `show` with the topics being read, now and when they change. */
+function followReading(note: FullSlug, graph: Graph, show: (ids: Set<string>) => void) {
+  const headings = [
+    ...document.querySelectorAll<HTMLElement>(".center article :is(h2, h3, h4)[id]"),
+  ]
+  const titles = headings.map((h) => ({
+    id: h.id,
+    level: Number(h.tagName[1]),
+    text: h.textContent ?? "",
+  }))
+  let last = ""
+  let frame = 0
+  const update = () => {
+    frame = 0
+    const next = headings.findIndex((h) => h.getBoundingClientRect().top > READING_LINE)
+    const topics = topicsAt(note, next < 0 ? titles : titles.slice(0, next), graph)
+    const key = [...topics].join(" ")
+    if (key === last) return
+    last = key
+    show(topics)
+  }
+  const onScroll = () => {
+    if (!frame) frame = requestAnimationFrame(update)
+  }
+  update()
+  window.addEventListener("scroll", onScroll, { passive: true })
+  window.addEventListener("resize", onScroll)
+  return () => {
+    cancelAnimationFrame(frame)
+    window.removeEventListener("scroll", onScroll)
+    window.removeEventListener("resize", onScroll)
   }
 }
 
@@ -275,10 +340,10 @@ async function setupGraph() {
     cleanups.forEach((cleanup) => cleanup())
   })
 
-  const index = await fetchData
-  if (cancelled) return
   const current = getFullSlug(window)
-  const graph = buildGraph(index)
+  const [index, sections] = await Promise.all([fetchData, fetchSections(current)])
+  if (cancelled) return
+  const graph = buildGraph(index, sections)
   const colours = coloursOf(graph)
 
   for (const root of roots) {
@@ -292,6 +357,11 @@ async function setupGraph() {
     const linked = current === "index" ? graph : neighbourhood(graph, current)
     const small = drawAndResize(near, () => draw(near, linked, current, colours, false))
     const big = drawAndResize(all, () => draw(all, graph, current, colours, true))
+
+    const stopReading = followReading(current, graph, (topics) => {
+      small.read(topics)
+      big.read(topics)
+    })
 
     // folder names: point at one to see its notes, click to keep them
     let kept: string | undefined
@@ -332,6 +402,7 @@ async function setupGraph() {
     dialog.addEventListener("click", onBackdrop)
     document.addEventListener("keydown", onKey)
     cleanups.push(() => {
+      stopReading()
       small.destroy()
       big.destroy()
       dialog.close()

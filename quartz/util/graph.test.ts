@@ -1,6 +1,6 @@
 import test, { describe } from "node:test"
 import assert from "node:assert"
-import { Body, buildGraph, groupOf, neighbourhood, place, wrap } from "./graph"
+import { Body, buildGraph, groupOf, neighbourhood, place, topicsAt, wrap } from "./graph"
 
 const index = {
   index: { title: "Home", links: ["b/two", "a/x/one", "a/x/"] },
@@ -29,10 +29,48 @@ describe("graph data", () => {
     assert.strictEqual(links.length, 4)
   })
 
+  test("adds the linked sections", () => {
+    const sections = [{ id: "a/x/one#idea", title: "Idea", from: ["b/two", "missing"] }]
+    const { nodes, links } = buildGraph(index, sections)
+    const node = nodes.find((n) => n.id === "a/x/one#idea")
+    assert.deepStrictEqual([node?.section, node?.group, node?.degree], [true, "a/x", 2])
+    assert.strictEqual(links.length, 6)
+  })
+
   test("neighbourhood leaves out the home page", () => {
     const near = neighbourhood(buildGraph(index), "a/x/one")
     assert.deepStrictEqual(near.nodes.map((n) => n.id).sort(), ["a/x/one", "b/two"])
     assert.strictEqual(near.links.length, 1)
+  })
+
+  test("a crowded neighbourhood keeps only its own topics", () => {
+    const topic = (id: string) => ({ id, title: id, from: ["a/x/one", "b/two"] })
+    const sections = [topic("a/x/one#own"), ...[..."abcdefghijkl"].map((c) => topic(`b/two#${c}`))]
+    const near = neighbourhood(buildGraph(index, sections), "a/x/one")
+    assert.deepStrictEqual(near.nodes.map((n) => n.id).sort(), ["a/x/one", "a/x/one#own", "b/two"])
+  })
+
+  test("finds the topic being read", () => {
+    const topic = (id: string, title: string) => ({ id, title, from: [] })
+    const graph = buildGraph(index, [
+      topic("b/two#sft", "SFT"),
+      topic("b/two#lora", "LoRA"),
+      topic("b/two#rlhf-1", "RLHF"),
+    ])
+    const h = (level: number, id: string, text: string) => ({ level, id, text })
+    const titles = [
+      h(2, "start", "Start"),
+      h(2, "sft", "4. Finetuning"),
+      h(3, "loss", "The loss"),
+      h(3, "lora", "LoRA: few parameters"),
+      h(2, "tuning", "5. Tuning"),
+      h(3, "rlhf-1", "RLHF, step 1"),
+      h(3, "rlhf-2", "RLHF, step 2"),
+      h(2, "end", "6. The end"),
+    ]
+    const read = titles.map((_, i) => [...topicsAt("b/two", titles.slice(0, i + 1), graph)])
+    const [sft, lora, rlhf] = [["b/two#sft"], ["b/two#lora"], ["b/two#rlhf-1"]]
+    assert.deepStrictEqual(read, [[], sft, sft, lora, [], rlhf, rlhf, []])
   })
 
   test("wraps long titles", () => {
